@@ -1,0 +1,12 @@
+# Runtime state (generated per-run)
+agent.config
+agent.state
+agent.pid
+.stop
+
+# Logs
+logs/
+
+# Task queue is user-specific (root only, not examples/)
+/tasks.json
+/progress.md

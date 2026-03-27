@@ -1,0 +1,36 @@
+{
+  "tasks": [
+    {
+      "id": "T001",
+      "name": "Audit & Stabilise Codebase",
+      "priority": 1,
+      "status": "pending",
+      "prompt": "Audit the entire codebase. Create STATUS.md listing every module as WORKING, BROKEN, PARTIAL, or MISSING. Fix broken imports and integration issues. Run the test suite and document results. Remove dead code and update dependencies.",
+      "depends_on": []
+    },
+    {
+      "id": "T002",
+      "name": "Add Configuration System",
+      "priority": 2,
+      "status": "pending",
+      "prompt": "Create a JSON-based configuration system in configs/. Build a typed config loader class that validates required fields and provides sensible defaults. Refactor hardcoded values throughout the codebase to use the config. Write tests for valid, invalid, and missing configs.",
+      "depends_on": ["T001"]
+    },
+    {
+      "id": "T003",
+      "name": "Build Web Dashboard",
+      "priority": 3,
+      "status": "pending",
+      "prompt": "Build a web dashboard using FastAPI for the backend and a modern JS framework for the frontend. Include real-time data via WebSocket, a REST API for commands, and a responsive dark-themed UI. Write API tests using FastAPI TestClient.",
+      "depends_on": ["T002"]
+    },
+    {
+      "id": "T004",
+      "name": "End-to-End Testing & CI",
+      "priority": 4,
+      "status": "pending",
+      "prompt": "Create a comprehensive test suite with pytest. Include unit tests (80% coverage target), API tests, integration tests, and E2E tests. Set up GitHub Actions CI with linting (ruff), test matrix, and coverage reporting.",
+      "depends_on": ["T003"]
+    }
+  ]
+}

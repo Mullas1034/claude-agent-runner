@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+###############################################################################
+# Claude Agent Runner – Task Manager
+#
+# Interactive tool to manage the task queue for the autonomous agent.
+#
+# Usage:
+#   ./tasks.sh list              # Show all tasks
+#   ./tasks.sh add               # Add a new task interactively
+#   ./tasks.sh remove <ID>       # Remove a task
+#   ./tasks.sh reset <ID>        # Reset a failed task to pending
+#   ./tasks.sh edit <ID>         # Edit a task's prompt
+#   ./tasks.sh reorder           # Reorder task priorities
+###############################################################################
+
+set -euo pipefail
+
+AGENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TASK_QUEUE="${AGENT_DIR}/tasks.json"
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+if [[ ! -f "$TASK_QUEUE" ]]; then
+    echo -e "${RED}No task queue found. Create a tasks.json first (see examples/).${NC}"
+    exit 1
+fi
+
+list_tasks() {
+    echo -e "\n${CYAN}═══ Task Queue ═══${NC}\n"
+
+    python3 -c "
+import json
+with open('${TASK_QUEUE}') as f:
+    data = json.load(f)
+
+status_icons = {
+    'pending': '[  ]',
+    'completed': '[OK]',
+    'failed': '[!!]',
+    'in_progress': '[..]'
+}
+
+for task in sorted(data['tasks'], key=lambda t: t['priority']):
+    icon = status_icons.get(task['status'], '[??]')
+    deps = ', '.join(task['depends_on']) if task['depends_on'] else 'none'
+    prompt_preview = task['prompt'][:80] + '...' if len(task['prompt']) > 80 else task['prompt']
+    print(f'  {icon} [{task[\"id\"]}] P{task[\"priority\"]:02d} | {task[\"name\"]}')
+    print(f'       Status: {task[\"status\"]} | Depends on: {deps}')
+    print(f'       {prompt_preview}')
+    print()
+"
+}
+
+add_task() {
+    echo -e "\n${BLUE}Add new task${NC}\n"
+
+    # Generate next ID
+    local max_id
+    max_id=$(jq -r '.tasks[].id' "$TASK_QUEUE" | sed 's/T//' | sort -n | tail -1)
+    local next_num=$((10#$max_id + 1))
+    local next_id
+    next_id=$(printf "T%03d" "$next_num")
+
+    read -rp "Task name: " task_name
+    read -rp "Priority (higher = later) [${next_num}]: " priority
+    priority="${priority:-$next_num}"
+
+    echo "Enter task prompt (end with an empty line):"
+    local prompt=""
+    while IFS= read -r line; do
+        [[ -z "$line" ]] && break
+        prompt="${prompt}${line} "
+    done
+
+    read -rp "Dependencies (comma-separated IDs, e.g. T001,T002, or empty): " deps_raw
+
+    # Build deps array
+    local deps_json="[]"
+    if [[ -n "$deps_raw" ]]; then
+        deps_json=$(echo "$deps_raw" | tr ',' '\n' | jq -R . | jq -s .)
+    fi
+
+    # Add to queue
+    local tmp
+    tmp=$(mktemp)
+    jq ".tasks += [{
+        \"id\": \"${next_id}\",
+        \"name\": \"${task_name}\",
+        \"priority\": ${priority},
+        \"status\": \"pending\",
+        \"prompt\": $(echo "$prompt" | jq -Rs .),
+        \"depends_on\": ${deps_json}
+    }]" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+
+    echo -e "\n${GREEN}Added task ${next_id}: ${task_name}${NC}"
+}
+
+remove_task() {
+    local task_id="${1:-}"
+    if [[ -z "$task_id" ]]; then
+        read -rp "Task ID to remove: " task_id
+    fi
+    task_id=$(echo "$task_id" | tr '[:lower:]' '[:upper:]')
+
+    local task_name
+    task_name=$(jq -r ".tasks[] | select(.id == \"${task_id}\") | .name" "$TASK_QUEUE")
+
+    if [[ -z "$task_name" ]]; then
+        echo -e "${RED}Task ${task_id} not found.${NC}"
+        return 1
+    fi
+
+    read -rp "Remove '${task_name}' (${task_id})? [y/N]: " confirm
+    if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
+        local tmp
+        tmp=$(mktemp)
+        jq "del(.tasks[] | select(.id == \"${task_id}\"))" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+        echo -e "${GREEN}Removed ${task_id}.${NC}"
+    fi
+}
+
+reset_task() {
+    local task_id="${1:-}"
+    if [[ -z "$task_id" ]]; then
+        read -rp "Task ID to reset: " task_id
+    fi
+    task_id=$(echo "$task_id" | tr '[:lower:]' '[:upper:]')
+
+    local tmp
+    tmp=$(mktemp)
+    jq "(.tasks[] | select(.id == \"${task_id}\")).status = \"pending\"" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+    echo -e "${GREEN}Reset ${task_id} to pending.${NC}"
+}
+
+edit_task() {
+    local task_id="${1:-}"
+    if [[ -z "$task_id" ]]; then
+        read -rp "Task ID to edit: " task_id
+    fi
+    task_id=$(echo "$task_id" | tr '[:lower:]' '[:upper:]')
+
+    local current_prompt
+    current_prompt=$(jq -r ".tasks[] | select(.id == \"${task_id}\") | .prompt" "$TASK_QUEUE")
+
+    echo -e "Current prompt:\n${current_prompt}\n"
+    echo "Enter new prompt (end with empty line):"
+
+    local prompt=""
+    while IFS= read -r line; do
+        [[ -z "$line" ]] && break
+        prompt="${prompt}${line} "
+    done
+
+    local tmp
+    tmp=$(mktemp)
+    jq "(.tasks[] | select(.id == \"${task_id}\")).prompt = $(echo "$prompt" | jq -Rs .)" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+    echo -e "${GREEN}Updated prompt for ${task_id}.${NC}"
+}
+
+# ─── Main ────────────────────────────────────────────────────────────────────
+
+case "${1:-list}" in
+    list|ls)    list_tasks ;;
+    add)        add_task ;;
+    remove|rm)  remove_task "${2:-}" ;;
+    reset)      reset_task "${2:-}" ;;
+    edit)       edit_task "${2:-}" ;;
+    *)
+        echo "Usage: ./tasks.sh {list|add|remove|reset|edit} [TASK_ID]"
+        ;;
+esac

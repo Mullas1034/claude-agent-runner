@@ -1,0 +1,25 @@
+[Unit]
+Description=Claude Agent Runner – Autonomous Development Agent
+After=network.target
+
+[Service]
+Type=simple
+User=%i
+WorkingDirectory=/home/%i/claude-agent-runner
+ExecStart=/home/%i/claude-agent-runner/agent.sh --resume
+ExecStop=/home/%i/claude-agent-runner/agent.sh --stop
+Restart=on-failure
+RestartSec=300
+StandardOutput=journal
+StandardError=journal
+
+# Environment
+Environment=HOME=/home/%i
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+
+# Resource limits
+MemoryMax=2G
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target
