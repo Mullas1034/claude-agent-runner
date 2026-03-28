@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 ###############################################################################
 # Keep Awake – Windows Sleep Blocker
 #
@@ -9,15 +9,23 @@
 #   ./keep-awake.sh              # Blocks sleep, runs agent, re-enables sleep
 ###############################################################################
 
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Ensure sleep override is removed even if the agent crashes
+cleanup_sleep() {
+    echo "Re-enabling system sleep..."
+    powercfg /requestsoverride Process "bash.exe" 2>/dev/null || true
+}
+trap cleanup_sleep EXIT
+
 # Tell Windows to stay awake (System Required)
 powercfg /requestsoverride Process "bash.exe" System
 
 echo "Blocking sleep... Starting Agent."
 
 # Run the agent
-bash "$(dirname "$0")/agent.sh" "$@"
+bash "${SCRIPT_DIR}/agent.sh" "$@"
 
-echo "Agent finished. Re-enabling sleep."
-
-# Remove the override so the PC can sleep normally again
-powercfg /requestsoverride Process "bash.exe"
+echo "Agent finished."

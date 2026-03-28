@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 ###############################################################################
 # Keep Awake Monitor – Python-based Windows Sleep Blocker
 #
@@ -10,6 +10,8 @@
 #   ./keep-awake-monitor.sh <PID>        # Monitor a specific PID
 ###############################################################################
 
+set -euo pipefail
+
 AGENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PID_FILE="${AGENT_DIR}/agent.pid"
 
@@ -20,6 +22,12 @@ elif [[ -f "$PID_FILE" ]]; then
     AGENT_PID=$(cat "$PID_FILE")
 else
     echo "ERROR: No agent PID found. Start the agent first or pass a PID."
+    exit 1
+fi
+
+# Validate PID is numeric
+if ! [[ "$AGENT_PID" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: Invalid PID: ${AGENT_PID}"
     exit 1
 fi
 
@@ -41,7 +49,14 @@ fi
 
 echo "Using Python: $PYTHON"
 
-while kill -0 $AGENT_PID 2>/dev/null; do
+# Ensure sleep is re-enabled even if this script is killed
+cleanup_sleep() {
+    "$PYTHON" -c "import ctypes; ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)" 2>/dev/null || true
+    echo "System sleep re-enabled at $(date +%T)."
+}
+trap cleanup_sleep EXIT
+
+while kill -0 "$AGENT_PID" 2>/dev/null; do
     # Call the Windows API to block sleep
     "$PYTHON" -c "import ctypes; ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)"
 
@@ -49,6 +64,4 @@ while kill -0 $AGENT_PID 2>/dev/null; do
     sleep 60
 done
 
-# Call the Windows API to allow sleep again
-"$PYTHON" -c "import ctypes; ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)"
-echo "Process $AGENT_PID has ended. System sleep re-enabled at $(date +%T)."
+echo "Process $AGENT_PID has ended."
