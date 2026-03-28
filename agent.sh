@@ -361,7 +361,9 @@ run_claude_session() {
 
     local session_log="${LOG_DIR}/session_${task_id}_$(date +%Y%m%d_%H%M%S).log"
 
-    # Ensure we're on the shared agent branch
+    # Change to repo directory once at the top — all git operations below
+    # can assume we are already in REPO_PATH, eliminating the three
+    # redundant cd calls that previously littered this function.
     cd "$REPO_PATH" || { log_error "Cannot cd to $REPO_PATH"; return 1; }
 
     if [[ "$AUTO_COMMIT" == "true" ]]; then
@@ -400,15 +402,12 @@ Begin working on this task now."
     output=$(cat "$session_log")
 
     # Check if credits ran out mid-session.
-    # The previous pattern ("credit|limit|quota|...") was too broad and would
-    # false-positive on any output mentioning words like "limit" or "credit"
-    # in normal code context. Use multi-word phrases that only appear in
-    # actual API/billing error messages.
+    # Uses multi-word phrase patterns to avoid false-positives on common
+    # words like "limit" or "credit" appearing in normal code output.
     if echo "$output" | grep -qiE "credit(s)?\s+(exhaust|deplet|ran\s+out|used\s+up)|rate\s+limit\s+(hit|exceed|reach)|quota\s+(exceed|exhaust|deplet)|billing\s+(issue|error|limit)|token\s+limit\s+exceed|usage\s+limit\s+(hit|exceed|reach)"; then
         log_warn "Credits exhausted during session for ${task_id}"
 
         if [[ "$AUTO_COMMIT" == "true" ]]; then
-            cd "$REPO_PATH" || { log_error "Cannot cd to $REPO_PATH"; return 1; }
             git add -A 2>/dev/null || true
             git commit -m "WIP: ${task_name} (paused - credits exhausted)" 2>/dev/null || true
         fi
@@ -423,7 +422,6 @@ Begin working on this task now."
 
     # Auto-commit completed work
     if [[ "$AUTO_COMMIT" == "true" ]]; then
-        cd "$REPO_PATH" || { log_error "Cannot cd to $REPO_PATH"; return 1; }
         git add -A 2>/dev/null || true
         git commit -m "feat: ${task_name} [${task_id}]" 2>/dev/null || true
     fi
