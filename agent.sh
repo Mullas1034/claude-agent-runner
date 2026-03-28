@@ -320,7 +320,7 @@ update_task_status() {
     local new_status="$2"
 
     local tmp
-    tmp=$(mktemp)
+    tmp=$(safe_mktemp)
     # Security: use --arg for both task_id and new_status to prevent
     # jq filter injection from crafted task queue values.
     jq --arg id "$task_id" --arg status "$new_status" \

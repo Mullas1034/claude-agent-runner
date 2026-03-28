@@ -83,7 +83,7 @@ add_task() {
 
     # Add to queue — use --arg/--argjson to prevent jq injection from user input
     local tmp
-    tmp=$(mktemp)
+    tmp=$(safe_mktemp)
     jq --arg id "$next_id" \
        --arg name "$task_name" \
        --argjson prio "$priority" \
@@ -114,7 +114,7 @@ remove_task() {
     read -rp "Remove '${task_name}' (${task_id})? [y/N]: " confirm
     if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
         local tmp
-        tmp=$(mktemp)
+        tmp=$(safe_mktemp)
         jq --arg id "$task_id" 'del(.tasks[] | select(.id == $id))' "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
         echo -e "${GREEN}Removed ${task_id}.${NC}"
     fi
@@ -128,7 +128,7 @@ reset_task() {
     task_id=$(echo "$task_id" | tr '[:lower:]' '[:upper:]')
 
     local tmp
-    tmp=$(mktemp)
+    tmp=$(safe_mktemp)
     # Security: use --arg to prevent jq injection from user-supplied task IDs
     jq --arg id "$task_id" '(.tasks[] | select(.id == $id)).status = "pending"' "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
     echo -e "${GREEN}Reset ${task_id} to pending.${NC}"
@@ -155,7 +155,7 @@ edit_task() {
     done
 
     local tmp
-    tmp=$(mktemp)
+    tmp=$(safe_mktemp)
     # Security: use --arg for both id and prompt to prevent jq injection
     jq --arg id "$task_id" --arg p "$prompt" '(.tasks[] | select(.id == $id)).prompt = $p' "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
     echo -e "${GREEN}Updated prompt for ${task_id}.${NC}"
@@ -189,7 +189,7 @@ reorder_tasks() {
                 continue
             fi
             local tmp
-            tmp=$(mktemp)
+            tmp=$(safe_mktemp)
             jq --arg id "$tid" --argjson prio "$new_prio" \
                 '(.tasks[] | select(.id == $id)).priority = $prio' \
                 "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"

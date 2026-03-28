@@ -25,3 +25,25 @@ TASK_QUEUE="${AGENT_DIR}/tasks.json"
 
 # ─── Version ────────────────────────────────────────────────────────────────
 AGENT_VERSION="1.1.0"
+
+# ─── Safe Temp Files ────────────────────────────────────────────────────────
+# Track temp files so they can be cleaned up on unexpected exit (SIGINT, ERR,
+# or normal EXIT). Callers should use `safe_mktemp` instead of raw `mktemp`.
+_TMPFILES=()
+
+_cleanup_tmpfiles() {
+    for f in "${_TMPFILES[@]:-}"; do
+        rm -f "$f" 2>/dev/null || true
+    done
+}
+
+# Register cleanup once; appending to an existing trap is safe because
+# the trap body is re-evaluated each time.
+trap _cleanup_tmpfiles EXIT
+
+safe_mktemp() {
+    local tmp
+    tmp=$(mktemp)
+    _TMPFILES+=("$tmp")
+    echo "$tmp"
+}
