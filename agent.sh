@@ -22,10 +22,14 @@ set -euo pipefail
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 AGENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Source shared constants (colours, TASK_QUEUE, AGENT_VERSION)
+# shellcheck source=lib/common.sh
+source "${AGENT_DIR}/lib/common.sh"
+
 CONFIG_FILE="${AGENT_DIR}/agent.config"
 STATE_FILE="${AGENT_DIR}/agent.state"
 LOG_DIR="${AGENT_DIR}/logs"
-TASK_QUEUE="${AGENT_DIR}/tasks.json"
 PROGRESS_FILE="${AGENT_DIR}/progress.md"
 PID_FILE="${AGENT_DIR}/agent.pid"
 
@@ -36,14 +40,6 @@ MAX_BACKOFF=3600                  # 1 hour max wait
 SESSION_COOLDOWN=10               # Pause between sessions to avoid hammering API
 MAX_CONSECUTIVE_FAILURES=5        # Stop after this many failures in a row
 HEALTH_CHECK_INTERVAL=600         # Log a health check every 10 minutes
-
-# Colours
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-NC='\033[0m'
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -69,7 +65,7 @@ banner() {
  | |___| | (_| | |_| | (_| |  __// ___ \ (_| |  __/ | | | |_
   \____|_|\__,_|\__,_|\__,_|\___/_/   \_\__, |\___|_| |_|\__|
                                         |___/
-  Autonomous Development Agent v1.0
+  Autonomous Development Agent v${AGENT_VERSION}
 EOF
     echo -e "${NC}"
 }

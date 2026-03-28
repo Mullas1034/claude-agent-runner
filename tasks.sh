@@ -16,14 +16,10 @@
 set -euo pipefail
 
 AGENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TASK_QUEUE="${AGENT_DIR}/tasks.json"
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-NC='\033[0m'
+# Source shared constants (colours, TASK_QUEUE, AGENT_VERSION)
+# shellcheck source=lib/common.sh
+source "${AGENT_DIR}/lib/common.sh"
 
 if [[ ! -f "$TASK_QUEUE" ]]; then
     echo -e "${RED}No task queue found. Create a tasks.json first (see examples/).${NC}"
