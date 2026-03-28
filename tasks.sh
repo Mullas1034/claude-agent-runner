@@ -161,15 +161,74 @@ edit_task() {
     echo -e "${GREEN}Updated prompt for ${task_id}.${NC}"
 }
 
+reorder_tasks() {
+    echo -e "\n${CYAN}═══ Current Priority Order ═══${NC}\n"
+
+    # Display tasks in current priority order
+    local ids
+    ids=$(jq -r '.tasks | sort_by(.priority)[] | "\(.id) P\(.priority|tostring|ltrimstr(" ")) \(.name)"' "$TASK_QUEUE")
+    echo "$ids"
+
+    echo -e "\n${BLUE}Enter new priority for each task (or press Enter to keep current):${NC}\n"
+
+    local task_ids
+    task_ids=$(jq -r '.tasks[].id' "$TASK_QUEUE")
+
+    local changed=0
+    for tid in $task_ids; do
+        local current_name current_prio
+        current_name=$(jq -r --arg id "$tid" '.tasks[] | select(.id == $id) | .name' "$TASK_QUEUE")
+        current_prio=$(jq -r --arg id "$tid" '.tasks[] | select(.id == $id) | .priority' "$TASK_QUEUE")
+
+        read -rp "  ${tid} (${current_name}) [${current_prio}]: " new_prio
+        new_prio="${new_prio:-$current_prio}"
+
+        if [[ "$new_prio" != "$current_prio" ]]; then
+            if ! [[ "$new_prio" =~ ^[0-9]+$ ]]; then
+                echo -e "  ${RED}Skipping ${tid}: priority must be a non-negative integer.${NC}"
+                continue
+            fi
+            local tmp
+            tmp=$(mktemp)
+            jq --arg id "$tid" --argjson prio "$new_prio" \
+                '(.tasks[] | select(.id == $id)).priority = $prio' \
+                "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+            changed=$((changed + 1))
+        fi
+    done
+
+    if [[ $changed -gt 0 ]]; then
+        echo -e "\n${GREEN}Updated ${changed} task priorities.${NC}"
+    else
+        echo -e "\n${YELLOW}No changes made.${NC}"
+    fi
+}
+
+show_version() {
+    echo "Claude Agent Runner – Task Manager v${AGENT_VERSION}"
+}
+
 # ─── Main ────────────────────────────────────────────────────────────────────
 
 case "${1:-list}" in
-    list|ls)    list_tasks ;;
-    add)        add_task ;;
-    remove|rm)  remove_task "${2:-}" ;;
-    reset)      reset_task "${2:-}" ;;
-    edit)       edit_task "${2:-}" ;;
-    *)
-        echo "Usage: ./tasks.sh {list|add|remove|reset|edit} [TASK_ID]"
+    list|ls)      list_tasks ;;
+    add)          add_task ;;
+    remove|rm)    remove_task "${2:-}" ;;
+    reset)        reset_task "${2:-}" ;;
+    edit)         edit_task "${2:-}" ;;
+    reorder)      reorder_tasks ;;
+    --version|-v) show_version ;;
+    --help|-h|*)
+        echo "Usage: ./tasks.sh {list|add|remove|reset|edit|reorder} [TASK_ID]"
+        echo ""
+        echo "Commands:"
+        echo "  list, ls        Show all tasks (default)"
+        echo "  add             Add a new task interactively"
+        echo "  remove, rm ID   Remove a task"
+        echo "  reset ID        Reset a failed task to pending"
+        echo "  edit ID         Edit a task's prompt"
+        echo "  reorder         Interactively re-prioritise tasks"
+        echo "  --version, -v   Show version"
+        echo "  --help, -h      Show this help"
         ;;
 esac

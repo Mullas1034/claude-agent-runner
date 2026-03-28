@@ -654,6 +654,9 @@ case "${1:-}" in
         show_status
         main_loop
         ;;
+    --version|-v)
+        echo "Claude Agent Runner v${AGENT_VERSION}"
+        ;;
     --help|-h)
         banner
         echo "Usage:"
@@ -661,6 +664,7 @@ case "${1:-}" in
         echo "  ./agent.sh --resume     Resume from saved state"
         echo "  ./agent.sh --status     Show current status"
         echo "  ./agent.sh --stop       Gracefully stop the agent"
+        echo "  ./agent.sh --version    Show version"
         echo "  ./agent.sh --help       Show this help"
         ;;
     *)
