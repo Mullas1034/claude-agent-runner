@@ -147,6 +147,11 @@ interactive_setup() {
     read -rp "Path to your repo: " REPO_PATH
     REPO_PATH="${REPO_PATH/#\~/$HOME}"
 
+    if [[ -z "$REPO_PATH" ]]; then
+        log_error "Repository path is required."
+        exit 1
+    fi
+
     if [[ ! -d "$REPO_PATH/.git" ]]; then
         log_error "No git repo found at ${REPO_PATH}"
         exit 1
@@ -157,12 +162,27 @@ interactive_setup() {
 
     read -rp "Max turns per session [50]: " MAX_TURNS_PER_SESSION
     MAX_TURNS_PER_SESSION="${MAX_TURNS_PER_SESSION:-50}"
+    # Validate: must be a positive integer
+    if ! [[ "$MAX_TURNS_PER_SESSION" =~ ^[1-9][0-9]*$ ]]; then
+        log_error "MAX_TURNS_PER_SESSION must be a positive integer, got: ${MAX_TURNS_PER_SESSION}"
+        exit 1
+    fi
 
     read -rp "Auto-commit changes? [true]: " AUTO_COMMIT
     AUTO_COMMIT="${AUTO_COMMIT:-true}"
+    # Validate: must be "true" or "false"
+    if [[ "$AUTO_COMMIT" != "true" && "$AUTO_COMMIT" != "false" ]]; then
+        log_error "AUTO_COMMIT must be 'true' or 'false', got: ${AUTO_COMMIT}"
+        exit 1
+    fi
 
     read -rp "Branch prefix [agent/]: " BRANCH_PREFIX
     BRANCH_PREFIX="${BRANCH_PREFIX:-agent/}"
+    # Validate: must be a plausible git ref component (alphanumeric, hyphens, underscores, slashes)
+    if ! [[ "$BRANCH_PREFIX" =~ ^[a-zA-Z0-9/_-]+$ ]]; then
+        log_error "BRANCH_PREFIX contains invalid characters: ${BRANCH_PREFIX}"
+        exit 1
+    fi
 
     read -rp "Notification command (optional, e.g. 'notify-send'): " NOTIFICATION_CMD
     NOTIFICATION_CMD="${NOTIFICATION_CMD:-}"
