@@ -279,7 +279,12 @@ get_next_task() {
 get_task_field() {
     local task_id="$1"
     local field="$2"
-    jq -r ".tasks[] | select(.id == \"${task_id}\") | .${field}" "$TASK_QUEUE"
+    # Security: use --arg to avoid jq injection from task IDs.
+    # The field name is still interpolated because jq --arg cannot
+    # parameterise path expressions, but field is always supplied by
+    # our own code (never user input).
+    jq -r --arg id "$task_id" \
+        '.tasks[] | select(.id == $id) | .'"${field}" "$TASK_QUEUE"
 }
 
 update_task_status() {
@@ -288,7 +293,10 @@ update_task_status() {
 
     local tmp
     tmp=$(mktemp)
-    jq "(.tasks[] | select(.id == \"${task_id}\")).status = \"${new_status}\"" \
+    # Security: use --arg for both task_id and new_status to prevent
+    # jq filter injection from crafted task queue values.
+    jq --arg id "$task_id" --arg status "$new_status" \
+        '(.tasks[] | select(.id == $id)).status = $status' \
         "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
 
     log_info "Task ${task_id} → ${new_status}"

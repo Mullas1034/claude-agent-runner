@@ -85,17 +85,16 @@ add_task() {
         deps_json=$(echo "$deps_raw" | tr ',' '\n' | jq -R . | jq -s .)
     fi
 
-    # Add to queue
+    # Add to queue — use --arg/--argjson to prevent jq injection from user input
     local tmp
     tmp=$(mktemp)
-    jq ".tasks += [{
-        \"id\": \"${next_id}\",
-        \"name\": \"${task_name}\",
-        \"priority\": ${priority},
-        \"status\": \"pending\",
-        \"prompt\": $(echo "$prompt" | jq -Rs .),
-        \"depends_on\": ${deps_json}
-    }]" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+    jq --arg id "$next_id" \
+       --arg name "$task_name" \
+       --argjson prio "$priority" \
+       --arg prompt "$prompt" \
+       --argjson deps "$deps_json" \
+       '.tasks += [{"id": $id, "name": $name, "priority": $prio, "status": "pending", "prompt": $prompt, "depends_on": $deps}]' \
+       "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
 
     echo -e "\n${GREEN}Added task ${next_id}: ${task_name}${NC}"
 }
@@ -108,7 +107,8 @@ remove_task() {
     task_id=$(echo "$task_id" | tr '[:lower:]' '[:upper:]')
 
     local task_name
-    task_name=$(jq -r ".tasks[] | select(.id == \"${task_id}\") | .name" "$TASK_QUEUE")
+    # Security: use --arg to prevent jq injection from user-supplied task IDs
+    task_name=$(jq -r --arg id "$task_id" '.tasks[] | select(.id == $id) | .name' "$TASK_QUEUE")
 
     if [[ -z "$task_name" ]]; then
         echo -e "${RED}Task ${task_id} not found.${NC}"
@@ -119,7 +119,7 @@ remove_task() {
     if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
         local tmp
         tmp=$(mktemp)
-        jq "del(.tasks[] | select(.id == \"${task_id}\"))" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+        jq --arg id "$task_id" 'del(.tasks[] | select(.id == $id))' "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
         echo -e "${GREEN}Removed ${task_id}.${NC}"
     fi
 }
@@ -133,7 +133,8 @@ reset_task() {
 
     local tmp
     tmp=$(mktemp)
-    jq "(.tasks[] | select(.id == \"${task_id}\")).status = \"pending\"" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+    # Security: use --arg to prevent jq injection from user-supplied task IDs
+    jq --arg id "$task_id" '(.tasks[] | select(.id == $id)).status = "pending"' "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
     echo -e "${GREEN}Reset ${task_id} to pending.${NC}"
 }
 
@@ -145,7 +146,8 @@ edit_task() {
     task_id=$(echo "$task_id" | tr '[:lower:]' '[:upper:]')
 
     local current_prompt
-    current_prompt=$(jq -r ".tasks[] | select(.id == \"${task_id}\") | .prompt" "$TASK_QUEUE")
+    # Security: use --arg to prevent jq injection from user-supplied task IDs
+    current_prompt=$(jq -r --arg id "$task_id" '.tasks[] | select(.id == $id) | .prompt' "$TASK_QUEUE")
 
     echo -e "Current prompt:\n${current_prompt}\n"
     echo "Enter new prompt (end with empty line):"
@@ -158,7 +160,8 @@ edit_task() {
 
     local tmp
     tmp=$(mktemp)
-    jq "(.tasks[] | select(.id == \"${task_id}\")).prompt = $(echo "$prompt" | jq -Rs .)" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+    # Security: use --arg for both id and prompt to prevent jq injection
+    jq --arg id "$task_id" --arg p "$prompt" '(.tasks[] | select(.id == $id)).prompt = $p' "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
     echo -e "${GREEN}Updated prompt for ${task_id}.${NC}"
 }
 
