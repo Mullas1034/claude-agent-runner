@@ -115,15 +115,27 @@ load_config() {
 }
 
 save_config() {
-    cat > "$CONFIG_FILE" << CONF
+    # Security: use a quoted heredoc (<<'CONF') so variable values are written
+    # literally, then substitute with printf %q to shell-escape every value.
+    # This prevents a crafted REPO_PATH or NOTIFICATION_CMD from injecting
+    # arbitrary code when the config is later `source`d.
+    local q_repo q_model q_turns q_commit q_prefix q_notify
+    q_repo=$(printf '%q' "${REPO_PATH}")
+    q_model=$(printf '%q' "${CLAUDE_MODEL:-claude-sonnet-4-20250514}")
+    q_turns=$(printf '%q' "${MAX_TURNS_PER_SESSION:-50}")
+    q_commit=$(printf '%q' "${AUTO_COMMIT:-true}")
+    q_prefix=$(printf '%q' "${BRANCH_PREFIX:-agent/}")
+    q_notify=$(printf '%q' "${NOTIFICATION_CMD:-}")
+
+    cat > "$CONFIG_FILE" <<CONF
 # Claude Agent Runner Configuration
 # Generated: $(date)
-REPO_PATH="${REPO_PATH}"
-CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-4-20250514}"
-MAX_TURNS_PER_SESSION="${MAX_TURNS_PER_SESSION:-50}"
-AUTO_COMMIT="${AUTO_COMMIT:-true}"
-BRANCH_PREFIX="${BRANCH_PREFIX:-agent/}"
-NOTIFICATION_CMD="${NOTIFICATION_CMD:-}"
+REPO_PATH=${q_repo}
+CLAUDE_MODEL=${q_model}
+MAX_TURNS_PER_SESSION=${q_turns}
+AUTO_COMMIT=${q_commit}
+BRANCH_PREFIX=${q_prefix}
+NOTIFICATION_CMD=${q_notify}
 CONF
     log_info "Configuration saved to ${CONFIG_FILE}"
 }
