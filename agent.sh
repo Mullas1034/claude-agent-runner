@@ -399,8 +399,12 @@ Begin working on this task now."
     local output
     output=$(cat "$session_log")
 
-    # Check if credits ran out mid-session
-    if echo "$output" | grep -qiE "credit|limit|quota|rate.limit|exceeded|billing"; then
+    # Check if credits ran out mid-session.
+    # The previous pattern ("credit|limit|quota|...") was too broad and would
+    # false-positive on any output mentioning words like "limit" or "credit"
+    # in normal code context. Use multi-word phrases that only appear in
+    # actual API/billing error messages.
+    if echo "$output" | grep -qiE "credit(s)?\s+(exhaust|deplet|ran\s+out|used\s+up)|rate\s+limit\s+(hit|exceed|reach)|quota\s+(exceed|exhaust|deplet)|billing\s+(issue|error|limit)|token\s+limit\s+exceed|usage\s+limit\s+(hit|exceed|reach)"; then
         log_warn "Credits exhausted during session for ${task_id}"
 
         if [[ "$AUTO_COMMIT" == "true" ]]; then
