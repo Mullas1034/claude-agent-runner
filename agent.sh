@@ -22,10 +22,14 @@ set -euo pipefail
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 AGENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Source shared constants (colours, TASK_QUEUE, AGENT_VERSION)
+# shellcheck source=lib/common.sh
+source "${AGENT_DIR}/lib/common.sh"
+
 CONFIG_FILE="${AGENT_DIR}/agent.config"
 STATE_FILE="${AGENT_DIR}/agent.state"
 LOG_DIR="${AGENT_DIR}/logs"
-TASK_QUEUE="${AGENT_DIR}/tasks.json"
 PROGRESS_FILE="${AGENT_DIR}/progress.md"
 PID_FILE="${AGENT_DIR}/agent.pid"
 
@@ -36,14 +40,6 @@ MAX_BACKOFF=3600                  # 1 hour max wait
 SESSION_COOLDOWN=10               # Pause between sessions to avoid hammering API
 MAX_CONSECUTIVE_FAILURES=5        # Stop after this many failures in a row
 HEALTH_CHECK_INTERVAL=600         # Log a health check every 10 minutes
-
-# Colours
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-NC='\033[0m'
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -69,7 +65,7 @@ banner() {
  | |___| | (_| | |_| | (_| |  __// ___ \ (_| |  __/ | | | |_
   \____|_|\__,_|\__,_|\__,_|\___/_/   \_\__, |\___|_| |_|\__|
                                         |___/
-  Autonomous Development Agent v1.0
+  Autonomous Development Agent v${AGENT_VERSION}
 EOF
     echo -e "${NC}"
 }
@@ -115,15 +111,27 @@ load_config() {
 }
 
 save_config() {
-    cat > "$CONFIG_FILE" << CONF
+    # Security: use a quoted heredoc (<<'CONF') so variable values are written
+    # literally, then substitute with printf %q to shell-escape every value.
+    # This prevents a crafted REPO_PATH or NOTIFICATION_CMD from injecting
+    # arbitrary code when the config is later `source`d.
+    local q_repo q_model q_turns q_commit q_prefix q_notify
+    q_repo=$(printf '%q' "${REPO_PATH}")
+    q_model=$(printf '%q' "${CLAUDE_MODEL:-claude-sonnet-4-20250514}")
+    q_turns=$(printf '%q' "${MAX_TURNS_PER_SESSION:-50}")
+    q_commit=$(printf '%q' "${AUTO_COMMIT:-true}")
+    q_prefix=$(printf '%q' "${BRANCH_PREFIX:-agent/}")
+    q_notify=$(printf '%q' "${NOTIFICATION_CMD:-}")
+
+    cat > "$CONFIG_FILE" <<CONF
 # Claude Agent Runner Configuration
 # Generated: $(date)
-REPO_PATH="${REPO_PATH}"
-CLAUDE_MODEL="${CLAUDE_MODEL:-claude-sonnet-4-20250514}"
-MAX_TURNS_PER_SESSION="${MAX_TURNS_PER_SESSION:-50}"
-AUTO_COMMIT="${AUTO_COMMIT:-true}"
-BRANCH_PREFIX="${BRANCH_PREFIX:-agent/}"
-NOTIFICATION_CMD="${NOTIFICATION_CMD:-}"
+REPO_PATH=${q_repo}
+CLAUDE_MODEL=${q_model}
+MAX_TURNS_PER_SESSION=${q_turns}
+AUTO_COMMIT=${q_commit}
+BRANCH_PREFIX=${q_prefix}
+NOTIFICATION_CMD=${q_notify}
 CONF
     log_info "Configuration saved to ${CONFIG_FILE}"
 }
@@ -135,6 +143,11 @@ interactive_setup() {
     read -rp "Path to your repo: " REPO_PATH
     REPO_PATH="${REPO_PATH/#\~/$HOME}"
 
+    if [[ -z "$REPO_PATH" ]]; then
+        log_error "Repository path is required."
+        exit 1
+    fi
+
     if [[ ! -d "$REPO_PATH/.git" ]]; then
         log_error "No git repo found at ${REPO_PATH}"
         exit 1
@@ -145,12 +158,27 @@ interactive_setup() {
 
     read -rp "Max turns per session [50]: " MAX_TURNS_PER_SESSION
     MAX_TURNS_PER_SESSION="${MAX_TURNS_PER_SESSION:-50}"
+    # Validate: must be a positive integer
+    if ! [[ "$MAX_TURNS_PER_SESSION" =~ ^[1-9][0-9]*$ ]]; then
+        log_error "MAX_TURNS_PER_SESSION must be a positive integer, got: ${MAX_TURNS_PER_SESSION}"
+        exit 1
+    fi
 
     read -rp "Auto-commit changes? [true]: " AUTO_COMMIT
     AUTO_COMMIT="${AUTO_COMMIT:-true}"
+    # Validate: must be "true" or "false"
+    if [[ "$AUTO_COMMIT" != "true" && "$AUTO_COMMIT" != "false" ]]; then
+        log_error "AUTO_COMMIT must be 'true' or 'false', got: ${AUTO_COMMIT}"
+        exit 1
+    fi
 
     read -rp "Branch prefix [agent/]: " BRANCH_PREFIX
     BRANCH_PREFIX="${BRANCH_PREFIX:-agent/}"
+    # Validate: must be a plausible git ref component (alphanumeric, hyphens, underscores, slashes)
+    if ! [[ "$BRANCH_PREFIX" =~ ^[a-zA-Z0-9/_-]+$ ]]; then
+        log_error "BRANCH_PREFIX contains invalid characters: ${BRANCH_PREFIX}"
+        exit 1
+    fi
 
     read -rp "Notification command (optional, e.g. 'notify-send'): " NOTIFICATION_CMD
     NOTIFICATION_CMD="${NOTIFICATION_CMD:-}"
@@ -279,7 +307,12 @@ get_next_task() {
 get_task_field() {
     local task_id="$1"
     local field="$2"
-    jq -r ".tasks[] | select(.id == \"${task_id}\") | .${field}" "$TASK_QUEUE"
+    # Security: use --arg to avoid jq injection from task IDs.
+    # The field name is still interpolated because jq --arg cannot
+    # parameterise path expressions, but field is always supplied by
+    # our own code (never user input).
+    jq -r --arg id "$task_id" \
+        '.tasks[] | select(.id == $id) | .'"${field}" "$TASK_QUEUE"
 }
 
 update_task_status() {
@@ -287,8 +320,11 @@ update_task_status() {
     local new_status="$2"
 
     local tmp
-    tmp=$(mktemp)
-    jq "(.tasks[] | select(.id == \"${task_id}\")).status = \"${new_status}\"" \
+    tmp=$(safe_mktemp)
+    # Security: use --arg for both task_id and new_status to prevent
+    # jq filter injection from crafted task queue values.
+    jq --arg id "$task_id" --arg status "$new_status" \
+        '(.tasks[] | select(.id == $id)).status = $status' \
         "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
 
     log_info "Task ${task_id} → ${new_status}"
@@ -325,7 +361,9 @@ run_claude_session() {
 
     local session_log="${LOG_DIR}/session_${task_id}_$(date +%Y%m%d_%H%M%S).log"
 
-    # Ensure we're on the shared agent branch
+    # Change to repo directory once at the top — all git operations below
+    # can assume we are already in REPO_PATH, eliminating the three
+    # redundant cd calls that previously littered this function.
     cd "$REPO_PATH" || { log_error "Cannot cd to $REPO_PATH"; return 1; }
 
     if [[ "$AUTO_COMMIT" == "true" ]]; then
@@ -363,12 +401,13 @@ Begin working on this task now."
     local output
     output=$(cat "$session_log")
 
-    # Check if credits ran out mid-session
-    if echo "$output" | grep -qiE "credit|limit|quota|rate.limit|exceeded|billing"; then
+    # Check if credits ran out mid-session.
+    # Uses multi-word phrase patterns to avoid false-positives on common
+    # words like "limit" or "credit" appearing in normal code output.
+    if echo "$output" | grep -qiE "credit(s)?\s+(exhaust|deplet|ran\s+out|used\s+up)|rate\s+limit\s+(hit|exceed|reach)|quota\s+(exceed|exhaust|deplet)|billing\s+(issue|error|limit)|token\s+limit\s+exceed|usage\s+limit\s+(hit|exceed|reach)"; then
         log_warn "Credits exhausted during session for ${task_id}"
 
         if [[ "$AUTO_COMMIT" == "true" ]]; then
-            cd "$REPO_PATH" || { log_error "Cannot cd to $REPO_PATH"; return 1; }
             git add -A 2>/dev/null || true
             git commit -m "WIP: ${task_name} (paused - credits exhausted)" 2>/dev/null || true
         fi
@@ -383,7 +422,6 @@ Begin working on this task now."
 
     # Auto-commit completed work
     if [[ "$AUTO_COMMIT" == "true" ]]; then
-        cd "$REPO_PATH" || { log_error "Cannot cd to $REPO_PATH"; return 1; }
         git add -A 2>/dev/null || true
         git commit -m "feat: ${task_name} [${task_id}]" 2>/dev/null || true
     fi
@@ -614,6 +652,9 @@ case "${1:-}" in
         show_status
         main_loop
         ;;
+    --version|-v)
+        echo "Claude Agent Runner v${AGENT_VERSION}"
+        ;;
     --help|-h)
         banner
         echo "Usage:"
@@ -621,6 +662,7 @@ case "${1:-}" in
         echo "  ./agent.sh --resume     Resume from saved state"
         echo "  ./agent.sh --status     Show current status"
         echo "  ./agent.sh --stop       Gracefully stop the agent"
+        echo "  ./agent.sh --version    Show version"
         echo "  ./agent.sh --help       Show this help"
         ;;
     *)

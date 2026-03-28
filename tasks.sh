@@ -16,14 +16,10 @@
 set -euo pipefail
 
 AGENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TASK_QUEUE="${AGENT_DIR}/tasks.json"
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-CYAN='\033[0;36m'
-NC='\033[0m'
+# Source shared constants (colours, TASK_QUEUE, AGENT_VERSION)
+# shellcheck source=lib/common.sh
+source "${AGENT_DIR}/lib/common.sh"
 
 if [[ ! -f "$TASK_QUEUE" ]]; then
     echo -e "${RED}No task queue found. Create a tasks.json first (see examples/).${NC}"
@@ -85,17 +81,16 @@ add_task() {
         deps_json=$(echo "$deps_raw" | tr ',' '\n' | jq -R . | jq -s .)
     fi
 
-    # Add to queue
+    # Add to queue — use --arg/--argjson to prevent jq injection from user input
     local tmp
-    tmp=$(mktemp)
-    jq ".tasks += [{
-        \"id\": \"${next_id}\",
-        \"name\": \"${task_name}\",
-        \"priority\": ${priority},
-        \"status\": \"pending\",
-        \"prompt\": $(echo "$prompt" | jq -Rs .),
-        \"depends_on\": ${deps_json}
-    }]" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+    tmp=$(safe_mktemp)
+    jq --arg id "$next_id" \
+       --arg name "$task_name" \
+       --argjson prio "$priority" \
+       --arg prompt "$prompt" \
+       --argjson deps "$deps_json" \
+       '.tasks += [{"id": $id, "name": $name, "priority": $prio, "status": "pending", "prompt": $prompt, "depends_on": $deps}]' \
+       "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
 
     echo -e "\n${GREEN}Added task ${next_id}: ${task_name}${NC}"
 }
@@ -108,7 +103,8 @@ remove_task() {
     task_id=$(echo "$task_id" | tr '[:lower:]' '[:upper:]')
 
     local task_name
-    task_name=$(jq -r ".tasks[] | select(.id == \"${task_id}\") | .name" "$TASK_QUEUE")
+    # Security: use --arg to prevent jq injection from user-supplied task IDs
+    task_name=$(jq -r --arg id "$task_id" '.tasks[] | select(.id == $id) | .name' "$TASK_QUEUE")
 
     if [[ -z "$task_name" ]]; then
         echo -e "${RED}Task ${task_id} not found.${NC}"
@@ -118,8 +114,8 @@ remove_task() {
     read -rp "Remove '${task_name}' (${task_id})? [y/N]: " confirm
     if [[ "$confirm" == "y" || "$confirm" == "Y" ]]; then
         local tmp
-        tmp=$(mktemp)
-        jq "del(.tasks[] | select(.id == \"${task_id}\"))" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+        tmp=$(safe_mktemp)
+        jq --arg id "$task_id" 'del(.tasks[] | select(.id == $id))' "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
         echo -e "${GREEN}Removed ${task_id}.${NC}"
     fi
 }
@@ -132,8 +128,9 @@ reset_task() {
     task_id=$(echo "$task_id" | tr '[:lower:]' '[:upper:]')
 
     local tmp
-    tmp=$(mktemp)
-    jq "(.tasks[] | select(.id == \"${task_id}\")).status = \"pending\"" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+    tmp=$(safe_mktemp)
+    # Security: use --arg to prevent jq injection from user-supplied task IDs
+    jq --arg id "$task_id" '(.tasks[] | select(.id == $id)).status = "pending"' "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
     echo -e "${GREEN}Reset ${task_id} to pending.${NC}"
 }
 
@@ -145,7 +142,8 @@ edit_task() {
     task_id=$(echo "$task_id" | tr '[:lower:]' '[:upper:]')
 
     local current_prompt
-    current_prompt=$(jq -r ".tasks[] | select(.id == \"${task_id}\") | .prompt" "$TASK_QUEUE")
+    # Security: use --arg to prevent jq injection from user-supplied task IDs
+    current_prompt=$(jq -r --arg id "$task_id" '.tasks[] | select(.id == $id) | .prompt' "$TASK_QUEUE")
 
     echo -e "Current prompt:\n${current_prompt}\n"
     echo "Enter new prompt (end with empty line):"
@@ -157,20 +155,80 @@ edit_task() {
     done
 
     local tmp
-    tmp=$(mktemp)
-    jq "(.tasks[] | select(.id == \"${task_id}\")).prompt = $(echo "$prompt" | jq -Rs .)" "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+    tmp=$(safe_mktemp)
+    # Security: use --arg for both id and prompt to prevent jq injection
+    jq --arg id "$task_id" --arg p "$prompt" '(.tasks[] | select(.id == $id)).prompt = $p' "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
     echo -e "${GREEN}Updated prompt for ${task_id}.${NC}"
+}
+
+reorder_tasks() {
+    echo -e "\n${CYAN}═══ Current Priority Order ═══${NC}\n"
+
+    # Display tasks in current priority order
+    local ids
+    ids=$(jq -r '.tasks | sort_by(.priority)[] | "\(.id) P\(.priority|tostring|ltrimstr(" ")) \(.name)"' "$TASK_QUEUE")
+    echo "$ids"
+
+    echo -e "\n${BLUE}Enter new priority for each task (or press Enter to keep current):${NC}\n"
+
+    local task_ids
+    task_ids=$(jq -r '.tasks[].id' "$TASK_QUEUE")
+
+    local changed=0
+    for tid in $task_ids; do
+        local current_name current_prio
+        current_name=$(jq -r --arg id "$tid" '.tasks[] | select(.id == $id) | .name' "$TASK_QUEUE")
+        current_prio=$(jq -r --arg id "$tid" '.tasks[] | select(.id == $id) | .priority' "$TASK_QUEUE")
+
+        read -rp "  ${tid} (${current_name}) [${current_prio}]: " new_prio
+        new_prio="${new_prio:-$current_prio}"
+
+        if [[ "$new_prio" != "$current_prio" ]]; then
+            if ! [[ "$new_prio" =~ ^[0-9]+$ ]]; then
+                echo -e "  ${RED}Skipping ${tid}: priority must be a non-negative integer.${NC}"
+                continue
+            fi
+            local tmp
+            tmp=$(safe_mktemp)
+            jq --arg id "$tid" --argjson prio "$new_prio" \
+                '(.tasks[] | select(.id == $id)).priority = $prio' \
+                "$TASK_QUEUE" > "$tmp" && mv "$tmp" "$TASK_QUEUE"
+            changed=$((changed + 1))
+        fi
+    done
+
+    if [[ $changed -gt 0 ]]; then
+        echo -e "\n${GREEN}Updated ${changed} task priorities.${NC}"
+    else
+        echo -e "\n${YELLOW}No changes made.${NC}"
+    fi
+}
+
+show_version() {
+    echo "Claude Agent Runner – Task Manager v${AGENT_VERSION}"
 }
 
 # ─── Main ────────────────────────────────────────────────────────────────────
 
 case "${1:-list}" in
-    list|ls)    list_tasks ;;
-    add)        add_task ;;
-    remove|rm)  remove_task "${2:-}" ;;
-    reset)      reset_task "${2:-}" ;;
-    edit)       edit_task "${2:-}" ;;
-    *)
-        echo "Usage: ./tasks.sh {list|add|remove|reset|edit} [TASK_ID]"
+    list|ls)      list_tasks ;;
+    add)          add_task ;;
+    remove|rm)    remove_task "${2:-}" ;;
+    reset)        reset_task "${2:-}" ;;
+    edit)         edit_task "${2:-}" ;;
+    reorder)      reorder_tasks ;;
+    --version|-v) show_version ;;
+    --help|-h|*)
+        echo "Usage: ./tasks.sh {list|add|remove|reset|edit|reorder} [TASK_ID]"
+        echo ""
+        echo "Commands:"
+        echo "  list, ls        Show all tasks (default)"
+        echo "  add             Add a new task interactively"
+        echo "  remove, rm ID   Remove a task"
+        echo "  reset ID        Reset a failed task to pending"
+        echo "  edit ID         Edit a task's prompt"
+        echo "  reorder         Interactively re-prioritise tasks"
+        echo "  --version, -v   Show version"
+        echo "  --help, -h      Show this help"
         ;;
 esac
